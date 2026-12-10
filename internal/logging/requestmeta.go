@@ -23,6 +23,10 @@ type ClientRequestMetadata struct {
 	NodeKind         string
 	IsFork           bool
 	IsCompaction     bool
+	// MRRequestID / MRSessionID are the Alibaba-side cross-correlation IDs
+	// captured from inbound headers for usage detail joins.
+	MRRequestID string
+	MRSessionID string
 }
 
 type responseStatusHolder struct {

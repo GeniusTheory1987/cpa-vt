@@ -154,6 +154,8 @@ func (p *usageQueuePlugin) HandleUsage(ctx context.Context, record coreusage.Rec
 		ResolvedClientIP: clientRequestMetadata.ResolvedClientIP,
 		XForwardedFor:    clientRequestMetadata.XForwardedFor,
 		UserAgent:        clientRequestMetadata.UserAgent,
+		MRRequestID:      strings.TrimSpace(clientRequestMetadata.MRRequestID),
+		MRSessionID:      strings.TrimSpace(clientRequestMetadata.MRSessionID),
 		Tokens:           tokens,
 		Failed:           failed,
 		Generate:         coreusage.GenerateEnabled(record.Generate),
@@ -260,6 +262,8 @@ type requestDetail struct {
 	ResolvedClientIP string      `json:"resolved_client_ip"`
 	XForwardedFor    string      `json:"x_forwarded_for"`
 	UserAgent        string      `json:"user_agent"`
+	MRRequestID      string      `json:"mr_request_id,omitempty"`
+	MRSessionID      string      `json:"mr_session_id,omitempty"`
 	Tokens           tokenStats  `json:"tokens"`
 	Failed           bool        `json:"failed"`
 	Generate         bool        `json:"generate"`

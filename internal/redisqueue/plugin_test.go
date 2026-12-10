@@ -631,6 +631,33 @@ func TestUsageQueuePluginPayloadIncludesExplicitSessionHierarchy(t *testing.T) {
 	})
 }
 
+func TestUsageQueuePluginPayloadIncludesMRCorrelationFields(t *testing.T) {
+	withEnabledQueue(t, func() {
+		ctx := internallogging.WithRequestID(context.Background(), "ctx-mr-request-1")
+		ctx = internallogging.WithEndpoint(ctx, "POST /v1beta/models/gemini-4-carbon:generateContent")
+		ctx = internallogging.WithClientRequestMetadata(ctx, internallogging.ClientRequestMetadata{
+			ClientIP:    "192.0.2.10",
+			MRRequestID: "mr-request-1",
+			MRSessionID: "mr-session-1",
+		})
+		ctx = internallogging.WithResponseStatusHolder(ctx)
+		internallogging.SetResponseStatus(ctx, http.StatusOK)
+
+		plugin := &usageQueuePlugin{}
+		plugin.HandleUsage(ctx, coreusage.Record{
+			Provider:    "gemini",
+			Model:       "gemini-4-carbon",
+			APIKey:      "test-key",
+			RequestedAt: time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC),
+			Latency:     1000 * time.Millisecond,
+		})
+
+		payload := popSinglePayload(t)
+		requireStringField(t, payload, "mr_request_id", "mr-request-1")
+		requireStringField(t, payload, "mr_session_id", "mr-session-1")
+	})
+}
+
 func TestUsageQueuePluginPayloadNormalizesPrefixedNativeUUID(t *testing.T) {
 	withEnabledQueue(t, func() {
 		ctx := internallogging.WithRequestID(context.Background(), "ctx-native-uuid-1")
