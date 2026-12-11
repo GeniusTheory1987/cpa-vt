@@ -14,13 +14,14 @@ import (
 )
 
 type interactionsToGeminiStreamState struct {
-	ID               string
-	Model            string
-	ServiceTier      string
-	StepNames        map[int]string
-	StepIDs          map[int]string
-	StepSignatures   map[int]string
-	PendingSignature string
+	ID                   string
+	Model                string
+	ServiceTier          string
+	StepNames            map[int]string
+	StepIDs              map[int]string
+	StepSignatures       map[int]string
+	PendingSignature     string
+	PendingFunctionCalls [][]byte
 }
 
 func ConvertGeminiResponseToInteractions(ctx context.Context, modelName string, originalRequestRawJSON, requestRawJSON, rawJSON []byte, param *any) [][]byte {
