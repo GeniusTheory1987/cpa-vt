@@ -127,12 +127,6 @@ func convertInteractionsEventToGemini(modelName string, rawJSON []byte, st *inte
 		st.Model = strings.Clone(firstNonEmptyInteractionString(st.Model, interaction.Get("model").String(), modelName))
 	case "step.start":
 		rememberInteractionsGeminiStep(root, st)
-		if st.PendingSignature != "" {
-			if parts := st.takePendingFunctionCalls(st.PendingSignature); len(parts) > 0 {
-				st.PendingSignature = ""
-				return [][]byte{buildInteractionsGeminiChunk(st, modelName, parts, "", ojson.Result{}, false)}
-			}
-		}
 	case "step.delta":
 		if chunk := interactionsStepDeltaToGeminiChunk(modelName, root, st); len(chunk) > 0 {
 			return [][]byte{chunk}
@@ -275,14 +269,15 @@ func interactionsStepDeltaToGeminiChunk(modelName string, root ojson.Result, st 
 		if signature == "" {
 			return nil
 		}
-		// Remember the signature instead of emitting it as an empty thought
-		// part. arguments_delta attaches it to the functionCall part.
+		// Signature deltas may be split across frames. Accumulate fragments
+		// per step and wait for arguments_delta or interaction.completed to
+		// flush the call; flushing on the first fragment would attach a
+		// partial signature and emit the rest as an empty thought part.
+		if previous := st.StepSignatures[index]; previous != "" && previous != signature {
+			signature = previous + signature
+		}
 		st.PendingSignature = signature
 		st.StepSignatures[index] = signature
-		if parts := st.takePendingFunctionCalls(signature); len(parts) > 0 {
-			st.PendingSignature = ""
-			return buildInteractionsGeminiChunk(st, modelName, parts, "", ojson.Result{}, false)
-		}
 		return nil
 	}
 	return nil
