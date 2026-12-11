@@ -126,6 +126,12 @@ func convertInteractionsEventToGemini(modelName string, rawJSON []byte, st *inte
 		st.Model = strings.Clone(firstNonEmptyInteractionString(st.Model, interaction.Get("model").String(), modelName))
 	case "step.start":
 		rememberInteractionsGeminiStep(root, st)
+		if st.PendingSignature != "" {
+			if parts := st.takePendingFunctionCalls(st.PendingSignature); len(parts) > 0 {
+				st.PendingSignature = ""
+				return [][]byte{buildInteractionsGeminiChunk(st, modelName, parts, "", ojson.Result{}, false)}
+			}
+		}
 	case "step.delta":
 		if chunk := interactionsStepDeltaToGeminiChunk(modelName, root, st); len(chunk) > 0 {
 			return [][]byte{chunk}
@@ -135,7 +141,13 @@ func convertInteractionsEventToGemini(modelName string, rawJSON []byte, st *inte
 		st.ID = strings.Clone(firstNonEmptyInteractionString(st.ID, interaction.Get("id").String()))
 		st.Model = strings.Clone(firstNonEmptyInteractionString(st.Model, interaction.Get("model").String(), modelName))
 		st.ServiceTier = strings.Clone(firstNonEmptyInteractionString(st.ServiceTier, interaction.Get("service_tier").String()))
-		chunks := make([][]byte, 0, 2)
+		chunks := make([][]byte, 0, 3)
+		if parts := st.takePendingFunctionCalls(st.PendingSignature); len(parts) > 0 {
+			if st.PendingSignature != "" {
+				st.PendingSignature = ""
+			}
+			chunks = append(chunks, buildInteractionsGeminiChunk(st, modelName, parts, "", ojson.Result{}, false))
+		}
 		if st.PendingSignature != "" {
 			chunks = append(chunks, buildInteractionsGeminiChunk(st, modelName, [][]byte{geminiSignaturePartJSON(st.PendingSignature)}, "", ojson.Result{}, false))
 			st.PendingSignature = ""
@@ -219,19 +231,27 @@ func interactionsStepDeltaToGeminiChunk(modelName string, root ojson.Result, st 
 		if id := st.StepIDs[index]; id != "" {
 			_ = partDoc.Set("functionCall.id", id)
 		}
-		if signature := st.StepSignatures[index]; signature != "" {
-			_ = partDoc.Set("thoughtSignature", signature)
-			st.PendingSignature = ""
-		} else if st.PendingSignature != "" {
-			_ = partDoc.Set("thoughtSignature", st.PendingSignature)
-			st.StepSignatures[index] = st.PendingSignature
-			st.PendingSignature = ""
+		signature := st.StepSignatures[index]
+		if signature == "" {
+			signature = st.PendingSignature
+		}
+		st.PendingSignature = ""
+		if signature != "" {
+			st.StepSignatures[index] = signature
 		}
 		arguments := strings.TrimSpace(delta.Get("arguments").String())
 		if arguments != "" && ojson.Valid(arguments) {
 			_ = partDoc.SetRaw("functionCall.args", arguments)
 		}
-		return buildInteractionsGeminiChunk(st, modelName, [][]byte{partDoc.Bytes()}, "", ojson.Result{}, false)
+		part := partDoc.Bytes()
+		if signature != "" {
+			part = setGeminiPartThoughtSignature(part, signature)
+			return buildInteractionsGeminiChunk(st, modelName, [][]byte{part}, "", ojson.Result{}, false)
+		}
+		// The upstream can send thoughtSignature after arguments_delta.
+		// Hold the call until the signature arrives or the interaction ends.
+		st.PendingFunctionCalls = append(st.PendingFunctionCalls, part)
+		return nil
 	case "text":
 		text := firstNonEmptyInteractionString(delta.Get("text").String(), delta.Get("content.text").String())
 		if text == "" {
@@ -258,6 +278,10 @@ func interactionsStepDeltaToGeminiChunk(modelName string, root ojson.Result, st 
 		// part. arguments_delta attaches it to the functionCall part.
 		st.PendingSignature = signature
 		st.StepSignatures[index] = signature
+		if parts := st.takePendingFunctionCalls(signature); len(parts) > 0 {
+			st.PendingSignature = ""
+			return buildInteractionsGeminiChunk(st, modelName, parts, "", ojson.Result{}, false)
+		}
 		return nil
 	}
 	return nil
@@ -337,6 +361,21 @@ func setGeminiPartThoughtSignature(part []byte, signature string) []byte {
 	partDoc := ojson.NewDocString(string(part))
 	_ = partDoc.Set("thoughtSignature", signature)
 	return partDoc.Bytes()
+}
+
+// takePendingFunctionCalls removes deferred functionCall parts and, when a
+// signature has arrived, attaches it to the last call. Deferring the call is
+// required when the upstream sends the signature after arguments_delta.
+func (st *interactionsToGeminiStreamState) takePendingFunctionCalls(signature string) [][]byte {
+	if len(st.PendingFunctionCalls) == 0 {
+		return nil
+	}
+	parts := st.PendingFunctionCalls
+	st.PendingFunctionCalls = nil
+	if signature != "" {
+		parts[len(parts)-1] = setGeminiPartThoughtSignature(parts[len(parts)-1], signature)
+	}
+	return parts
 }
 
 func buildInteractionsGeminiChunk(st *interactionsToGeminiStreamState, modelName string, parts [][]byte, finishReason string, usage ojson.Result, includeEmptyPart bool) []byte {

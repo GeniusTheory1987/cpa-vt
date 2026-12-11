@@ -38,6 +38,30 @@ func TestInteractionsGeminiStreamSignatureStaysOnFunctionCall(t *testing.T) {
 				`data: {"interaction":{"id":"i1","status":"requires_action","model":"gemini-test"},"event_type":"interaction.completed"}`,
 			},
 		},
+		{
+			name: "signature arrives after arguments_delta",
+			events: []string{
+				`data: {"interaction":{"id":"i1","model":"gemini-test"},"event_type":"interaction.created"}`,
+				`data: {"index":0,"step":{"type":"thought"},"event_type":"step.start"}`,
+				`data: {"index":0,"delta":{"type":"text","text":"I will explore /app"},"event_type":"step.delta"}`,
+				`data: {"index":1,"step":{"type":"function_call","id":"call_1","name":"Bash","arguments":{}},"event_type":"step.start"}`,
+				`data: {"index":1,"delta":{"type":"arguments_delta","arguments":"{\"command\":\"ls /app\"}"},"event_type":"step.delta"}`,
+				`data: {"index":0,"delta":{"type":"thought_signature","signature":"sig_tool"},"event_type":"step.delta"}`,
+				`data: {"interaction":{"id":"i1","status":"requires_action","model":"gemini-test"},"event_type":"interaction.completed"}`,
+			},
+		},
+		{
+			name: "signature arrives on a late thought step",
+			events: []string{
+				`data: {"interaction":{"id":"i1","model":"gemini-test"},"event_type":"interaction.created"}`,
+				`data: {"index":0,"step":{"type":"thought"},"event_type":"step.start"}`,
+				`data: {"index":0,"delta":{"type":"text","text":"I will explore /app"},"event_type":"step.delta"}`,
+				`data: {"index":1,"step":{"type":"function_call","id":"call_1","name":"Bash","arguments":{}},"event_type":"step.start"}`,
+				`data: {"index":1,"delta":{"type":"arguments_delta","arguments":"{\"command\":\"ls /app\"}"},"event_type":"step.delta"}`,
+				`data: {"index":2,"step":{"type":"thought","signature":"sig_tool"},"event_type":"step.start"}`,
+				`data: {"interaction":{"id":"i1","status":"requires_action","model":"gemini-test"},"event_type":"interaction.completed"}`,
+			},
+		},
 	}
 
 	for _, tt := range tests {
