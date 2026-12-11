@@ -199,7 +199,14 @@ func rememberInteractionsGeminiStep(root ojson.Result, st *interactionsToGeminiS
 	step := root.Get("step")
 	st.StepNames[index] = strings.Clone(step.Get("name").String())
 	st.StepIDs[index] = strings.Clone(firstNonEmptyInteractionString(step.Get("call_id").String(), step.Get("id").String()))
-	st.StepSignatures[index] = strings.Clone(firstNonEmptyInteractionString(step.Get("signature").String(), step.Get("thoughtSignature").String(), step.Get("thought_signature").String()))
+	signature := strings.Clone(firstNonEmptyInteractionString(step.Get("signature").String(), step.Get("thoughtSignature").String(), step.Get("thought_signature").String()))
+	st.StepSignatures[index] = signature
+	// A thought step's signature belongs to the tool call that follows it in
+	// Gemini's wire format. Keep it pending so a text/thought delta cannot
+	// consume it before the function_call arrives.
+	if step.Get("type").String() == "thought" && signature != "" {
+		st.PendingSignature = signature
+	}
 }
 
 func interactionsStepDeltaToGeminiChunk(modelName string, root ojson.Result, st *interactionsToGeminiStreamState) []byte {
@@ -230,36 +237,25 @@ func interactionsStepDeltaToGeminiChunk(modelName string, root ojson.Result, st 
 		if text == "" {
 			return nil
 		}
-		parts := make([][]byte, 0, 2)
-		if st.PendingSignature != "" {
-			parts = append(parts, geminiSignaturePartJSON(st.PendingSignature))
-			st.PendingSignature = ""
-		}
-		parts = append(parts, geminiTextPartJSON(text, false))
-		return buildInteractionsGeminiChunk(st, modelName, parts, "", ojson.Result{}, false)
+		// Do not burn a pending thought signature on visible text. The
+		// signature belongs to the following function_call, and emitting it
+		// here also makes Gemini clients drop the plain text part.
+		return buildInteractionsGeminiChunk(st, modelName, [][]byte{geminiTextPartJSON(text, false)}, "", ojson.Result{}, false)
 	case "thought_summary":
 		text := firstNonEmptyInteractionString(delta.Get("content.text").String(), delta.Get("text").String())
 		if text == "" {
 			return nil
 		}
-		parts := make([][]byte, 0, 2)
-		if st.PendingSignature != "" {
-			parts = append(parts, geminiSignaturePartJSON(st.PendingSignature))
-			st.PendingSignature = ""
-		}
-		parts = append(parts, geminiTextPartJSON(text, true))
-		return buildInteractionsGeminiChunk(st, modelName, parts, "", ojson.Result{}, false)
+		// Keep a pending signature for the upcoming function_call; it is not
+		// a standalone thought part and must not split the thought text.
+		return buildInteractionsGeminiChunk(st, modelName, [][]byte{geminiTextPartJSON(text, true)}, "", ojson.Result{}, false)
 	case "thought_signature":
 		signature := strings.Clone(firstNonEmptyInteractionString(delta.Get("signature").String(), delta.Get("thought_signature").String(), delta.Get("thoughtSignature").String()))
 		if signature == "" {
 			return nil
 		}
-		if st.PendingSignature != "" && st.PendingSignature != signature {
-			previous := st.PendingSignature
-			st.PendingSignature = signature
-			st.StepSignatures[index] = signature
-			return buildInteractionsGeminiChunk(st, modelName, [][]byte{geminiSignaturePartJSON(previous)}, "", ojson.Result{}, false)
-		}
+		// Remember the signature instead of emitting it as an empty thought
+		// part. arguments_delta attaches it to the functionCall part.
 		st.PendingSignature = signature
 		st.StepSignatures[index] = signature
 		return nil
