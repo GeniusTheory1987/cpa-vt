@@ -360,8 +360,10 @@ func setGeminiPartThoughtSignature(part []byte, signature string) []byte {
 }
 
 // takePendingFunctionCalls removes deferred functionCall parts and, when a
-// signature has arrived, attaches it to the last call. Deferring the call is
-// required when the upstream sends the signature after arguments_delta.
+// signature has arrived, attaches it to the first call after the thought.
+// Gemini keeps the signature on the first parallel call and leaves sibling
+// calls unsigned; deferring is required when the upstream sends the signature
+// after arguments_delta.
 func (st *interactionsToGeminiStreamState) takePendingFunctionCalls(signature string) [][]byte {
 	if len(st.PendingFunctionCalls) == 0 {
 		return nil
@@ -369,7 +371,7 @@ func (st *interactionsToGeminiStreamState) takePendingFunctionCalls(signature st
 	parts := st.PendingFunctionCalls
 	st.PendingFunctionCalls = nil
 	if signature != "" {
-		parts[len(parts)-1] = setGeminiPartThoughtSignature(parts[len(parts)-1], signature)
+		parts[0] = setGeminiPartThoughtSignature(parts[0], signature)
 	}
 	return parts
 }
